@@ -12,16 +12,34 @@ its loopback serves (`accept_one`, `taken`).
 The protocol is
 [xmip-core-library-mariadb](https://github.com/IlleNilsson/xmip-core-library-mariadb)'s,
 both halves: the client this crate queries and inserts with, and the far end
-its tests and the System Tests serve. This crate logs in with MariaDB's login,
-the native password. A MySQL server is
+its tests and the System Tests serve. A MySQL server is
 [xmip-core-transport-mysql](https://github.com/IlleNilsson/xmip-core-transport-mysql)'s,
-which speaks MySQL's own logins over the same protocol.
+over the same protocol.
+
+A login is a plugin's, and a plugin is a mechanism, in its own module
+(ADR-0068, amendment 2026-12-04): this crate knows neither
+`mysql_native_password` nor `caching_sha2_password`. A Location's secret goes
+out in the plugin the server names, through the presenter the composition
+root hands in for it (`transport::sql::plugins`, `Configured::OWN`); a
+Location presenting nothing logs in with no secret, and a password presented
+in no plugin is refused in words. The far end checks a login by what it is
+handed (`MariaDb::admitting`, an `Admit`), and refuses every login where it
+is handed nothing.
 
 `tls = true` (boolean, default false) upgrades the connection to the estate's
 TLS (`xmip-core-library-tls`, ADR-0033) after the greeting and before the
 login, the server's certificate checked against the operating system's trust
 store for the address's host, or for `tls_name` where given. A server that
 offers no TLS is refused, never spoken to in the clear.
+
+A Location presents its own secret for its `user`, or the identity ADR-0019
+clause 3 (amendment 2026-12-03) hands it (`Configured::FRAMES`: a plugin, a
+certificate): a Party's password, in a plugin, for the user its identity's
+value names, and a Party's or Xmip's own client
+certificate, presented in that TLS where the server asks for one
+(`Wire::presenting`, `tls::ClientSettings::presenting`), its secret read as
+each login starts. In the clear there is no handshake to present it in, and
+it is passed over.
 
 ## Acknowledgement
 

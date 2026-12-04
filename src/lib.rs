@@ -31,11 +31,13 @@
 //! **The protocol is `xmip-core-library-mariadb`'s**: the client/server
 //! protocol as every client since 4.1 speaks it, on port 3306, `COM_QUERY`
 //! with rows as text, `COM_QUIT`, and the far end the tests and the
-//! System Tests serve. This crate logs in with `MariaDB`'s login, the native
-//! password; a server that asks for another plugin is told which this
-//! crate speaks. A MySQL server is the MySQL transport's
-//! (`xmip-core-transport-mysql`), which speaks MySQL's own logins over the
-//! same protocol. `tls = true` upgrades the connection to the estate's TLS
+//! System Tests serve. A login is a plugin's, and the plugin's answers its
+//! mechanism's module's (`transport::sql::plugins`): this crate logs in by
+//! the plugin the server names among those the Location's identity is
+//! presented in, `mysql_native_password` first, and its far end checks a
+//! login by what it is handed ([`MariaDb::admitting`]); it computes none.
+//! A MySQL server is the MySQL transport's (`xmip-core-transport-mysql`).
+//! `tls = true` upgrades the connection to the estate's TLS
 //! before the login (ADR-0033), the server's certificate checked against
 //! the operating system's trust store for the address's host or
 //! `tls_name`.
@@ -54,38 +56,57 @@ pub mod declaration;
 #[cfg(feature = "default")]
 use std::net::TcpListener;
 #[cfg(feature = "default")]
+use std::sync::Arc;
+#[cfg(feature = "default")]
 use std::time::Duration;
 
 #[cfg(feature = "default")]
-use mariadb::{Authentication, Client, Expecting, Insert, Logon, NativePassword, Session};
+use mariadb::{Client, Expecting, Insert, Session};
 #[cfg(feature = "default")]
 use sql::Dialect;
 #[cfg(feature = "default")]
 use tls::ClientSettings;
 #[cfg(feature = "default")]
+use transport::admit::Admit;
+#[cfg(feature = "default")]
 use transport::error::{Result, protocol_error};
+#[cfg(feature = "default")]
+use transport::sql::plugins::{self, CACHING_SHA2_PASSWORD, NATIVE_PASSWORD};
 #[cfg(feature = "default")]
 use transport::sql::{Probe, Rows, SqlTransport, Wire};
 #[cfg(feature = "default")]
-use transport::{Login, Taken, pool::alive, socket};
+use transport::{Login, Presenting, Taken, pool::alive, socket};
 #[cfg(feature = "default")]
 use xcore::settings::{Read, Settings};
-
-/// The plugins this crate logs in with: `MariaDB`'s.
-#[cfg(feature = "default")]
-const PLUGINS: &[&dyn Authentication] = &[&NativePassword];
 
 /// A Location over a `MariaDB` server.
 #[cfg(feature = "default")]
 pub type MariaDbTransport = SqlTransport<MariaDb>;
 
-/// `MariaDB`'s wire: `xmip-core-library-mariadb`'s client with the native
-/// password, TLS before the login where asked for.
+/// `MariaDB`'s wire: `xmip-core-library-mariadb`'s client, logging in by
+/// the plugins its identity is presented in, TLS before the login where
+/// asked for; and what its far end checks a login by, handed in.
 #[cfg(feature = "default")]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct MariaDb {
     /// TLS before the login, where asked for.
     guard: Option<ClientSettings>,
+    /// What its far end checks a login by; every login refused where
+    /// nothing is handed in.
+    admit: Option<Arc<dyn Admit>>,
+}
+
+#[cfg(feature = "default")]
+impl std::fmt::Debug for MariaDb {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MariaDb")
+            .field("guard", &self.guard)
+            .field(
+                "admit",
+                &self.admit.as_ref().map(|admit| admit.mechanisms()),
+            )
+            .finish()
+    }
 }
 
 #[cfg(feature = "default")]
@@ -93,13 +114,30 @@ impl MariaDb {
     /// Logging in under TLS, as `guard` says.
     #[must_use]
     pub const fn guarded(guard: ClientSettings) -> Self {
-        Self { guard: Some(guard) }
+        Self {
+            guard: Some(guard),
+            admit: None,
+        }
+    }
+
+    /// Its far end checking a login by `admit`: the mechanisms' inward
+    /// sides, handed in where they are linked.
+    #[must_use]
+    pub fn admitting(mut self, admit: Arc<dyn Admit>) -> Self {
+        self.admit = Some(admit);
+        self
     }
 
     /// The TLS a login is guarded by, where one is.
     #[must_use]
     pub const fn guard(&self) -> Option<&ClientSettings> {
         self.guard.as_ref()
+    }
+
+    /// What its far end checks a login by, where something is handed in.
+    #[must_use]
+    pub const fn admit(&self) -> Option<&Arc<dyn Admit>> {
+        self.admit.as_ref()
     }
 }
 
@@ -118,6 +156,13 @@ impl Wire for MariaDb {
         password: "",
         target: "probe/payload",
     };
+    /// A password, in the login plugin the server names, and a client
+    /// certificate, presented in the TLS a login is guarded by where
+    /// `tls = true` and the server asks for one ([`Wire::presenting`]).
+    const FRAMES: &'static [transport::Frame] =
+        &[transport::Frame::Plugin, transport::Frame::Certificate];
+    /// The Location's own secret in either plugin, `MariaDB`'s own first.
+    const OWN: &'static [transport::Form] = &[NATIVE_PASSWORD, CACHING_SHA2_PASSWORD];
 
     fn dialect() -> &'static Dialect {
         &sql::MARIADB
@@ -132,24 +177,47 @@ impl Wire for MariaDb {
     fn configured(self, settings: &Read) -> Result<Self> {
         Ok(Self {
             guard: transport::sql::client_tls(settings),
+            ..self
         })
     }
 
+    /// Its TLS presenting the certificate `certificate_pem` holds; in the
+    /// clear, itself.
+    fn presenting(&self, certificate_pem: &[u8]) -> Result<Self> {
+        let guard = self.guard.as_ref();
+        Ok(Self {
+            guard: guard
+                .map(|guard| guard.presenting(certificate_pem))
+                .transpose()?,
+            admit: self.admit.clone(),
+        })
+    }
+
+    /// Protected where `tls = true`, clear otherwise.
+    fn channel(&self) -> transport::Channel {
+        transport::Channel::protected_if(self.guard.is_some())
+    }
+
+    /// Logged in by the plugin the server names among those its identity
+    /// is presented in (`transport::sql::plugins`).
     fn connect(
         &self,
         server: &str,
         database: &str,
-        presented: &Login,
+        login: &Login,
+        presenting: Option<&Presenting>,
         timeout: Option<Duration>,
     ) -> Result<Client> {
-        let logon = Logon {
-            user: &presented.user,
-            password: &presented.password,
+        let guard = self.guard.as_ref();
+        plugins::connect(
+            server,
             database,
-            plugins: PLUGINS,
-            guard: self.guard.as_ref(),
-        };
-        Ok(Client::connect(server, &logon, timeout)?)
+            login,
+            presenting,
+            guard,
+            timeout,
+            Self::NAME,
+        )
     }
 
     /// While the server has not closed the connection — its `wait_timeout`
@@ -178,17 +246,17 @@ impl Wire for MariaDb {
     }
 }
 
-/// Accept one client on a listener `transport` bound, demanding its user
-/// and password.
+/// Accept one client on a listener `transport` bound, its login checked by
+/// what its wire's far end is handed ([`MariaDb::admitting`]).
 ///
 /// # Errors
-/// Where the connection could not be accepted or the login failed.
+/// Where nothing is handed in to check a login by, the connection could
+/// not be accepted or the login failed.
 #[cfg(feature = "default")]
 pub fn accept_one(transport: &MariaDbTransport, listener: &TcpListener) -> Result<Session> {
+    let verification = plugins::admitted(transport.wire().admit())?;
     let (stream, _) = socket::accept_tcp(listener, transport.timeout())?;
-    let login = transport.login();
-    let expecting = Expecting::new(&login.user, &login.password, &NativePassword);
-    Ok(Session::accept(stream, &expecting)?)
+    Ok(Session::accept(stream, &Expecting::new(&verification))?)
 }
 
 /// The Stream `insert` carries, as `transport`'s column holds it, its
@@ -212,16 +280,45 @@ mod tests {
     use mariadb::handshake::{CAPABILITIES, HandshakeV10, encode_auth_switch, encode_handshake};
     use mariadb::session::SERVER_VERSION;
     use mariadb::wire::frame;
-    use mariadb::{Answer, Event, NATIVE_PASSWORD};
+    use mariadb::{Answer, Event};
     use std::assert_matches;
     use transport::error::TransportError;
     use transport::payload::edge_payloads;
+    use transport::secured::Kept;
+    use transport::sql::plugins::StandInAdmit;
     use transport::sql::{Column, DEFAULT_QUERY};
-    use transport::{Arrived, Configured, Directions, Loopback, Transport};
+    use transport::{Arrived, Configured, Directions, Frame, Loopback, Transport};
+    use xcore::SecretKind;
     use xcore::settings::Applies;
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)
+    }
+
+    /// A far end on a fresh port admitting `xmip` by `secret`, empty for
+    /// an account without one, through the stand-in far end.
+    fn far(secret: &str) -> MariaDbTransport {
+        MariaDbTransport::new("127.0.0.1:0", "orders", "xmip")
+            .with_wire(MariaDb::default().admitting(StandInAdmit::of("xmip", secret)))
+            .timing_out_after(secs(2))
+    }
+
+    /// A near end on `address` logging in as `user` by `secret`, its own
+    /// secret presented by the stand-in's plugin.
+    fn near(address: &str, user: &str, secret: &str) -> MariaDbTransport {
+        let kept = Arc::new(Kept::default());
+        kept.set("own.mariadb", SecretKind::Password, secret);
+        MariaDbTransport::new(address, "orders", user)
+            .timing_out_after(secs(2))
+            .presenting(kept.presenting_in("own.mariadb", Frame::Plugin))
+            .expect("presented")
+    }
+
+    /// The loopback pair, its far end admitting the probe's user, who has
+    /// no password.
+    fn loopback() -> MariaDbTransport {
+        let admit = StandInAdmit::of(MariaDb::PROBE.user, MariaDb::PROBE.password);
+        MariaDbTransport::loopback().with_wire(MariaDb::default().admitting(admit))
     }
 
     #[test]
@@ -273,8 +370,7 @@ mod tests {
 
     #[test]
     fn accept_consumes_an_accepted_row_and_a_refused_one_is_left_unreceived() {
-        let far_end =
-            MariaDbTransport::new("127.0.0.1:0", "orders", "xmip").timing_out_after(secs(2));
+        let far_end = far("");
         let (listener, address) = far_end.bind().expect("binding");
         let receiver = std::thread::spawn(move || {
             let near = MariaDbTransport::new(address, "orders", "xmip")
@@ -327,22 +423,18 @@ mod tests {
 
     #[test]
     fn a_receive_runs_the_query_and_each_row_is_a_stream() {
-        let far_end = MariaDbTransport::new("127.0.0.1:0", "orders", "xmip")
-            .with_password("secret")
-            .timing_out_after(secs(2));
+        let far_end = far("secret");
         let (listener, address) = far_end.bind().expect("binding");
         let receiver = std::thread::spawn(move || {
             // Two transports, so two sessions: each keeps its own.
-            let near = || {
-                MariaDbTransport::new(address.clone(), "orders", "xmip")
-                    .with_password("secret")
+            let querying = || {
+                near(&address, "xmip", "secret")
                     .with_query("SELECT id, kind, payload FROM inbox ORDER BY id")
-                    .timing_out_after(secs(2))
             };
-            let bytes = near().receive().and_then(verdicts);
+            let bytes = querying().receive().and_then(verdicts);
             (
                 bytes,
-                near()
+                querying()
                     .holding(Column::Text(Form::Utf8))
                     .receive()
                     .and_then(verdicts),
@@ -392,25 +484,18 @@ mod tests {
 
     #[test]
     fn a_send_inserts_the_stream_as_one_column_and_the_login_is_checked() {
-        let far_end = MariaDbTransport::new("127.0.0.1:0", "orders", "xmip")
-            .with_password("secret")
-            .timing_out_after(secs(2));
+        let far_end = far("secret");
         let (listener, address) = far_end.bind().expect("binding");
         let sender = std::thread::spawn(move || {
-            let near = MariaDbTransport::new(address.clone(), "orders", "xmip")
-                .with_password("secret")
-                .timing_out_after(secs(2));
-            near.send(
+            let sending = near(&address, "xmip", "secret");
+            sending.send(
                 &format!("mariadb://{address}/orders/inbox/payload"),
                 b"it's \\here",
             )?;
-            near.send("outbox/body", b"")?;
-            near.send(&format!("{address}/orders/inbox/payload"), &[0xff, 0xfe])?;
-            let bad_target = near.send("mariadb://host/only-one", b"x");
-            let refused = MariaDbTransport::new(address.clone(), "orders", "xmip")
-                .with_password("wrong")
-                .timing_out_after(secs(2))
-                .send("inbox/payload", b"x");
+            sending.send("outbox/body", b"")?;
+            sending.send(&format!("{address}/orders/inbox/payload"), &[0xff, 0xfe])?;
+            let bad_target = sending.send("mariadb://host/only-one", b"x");
+            let refused = near(&address, "xmip", "wrong").send("inbox/payload", b"x");
             let nobody = MariaDbTransport::new(address, "orders", "nobody")
                 .timing_out_after(secs(2))
                 .send("inbox/payload", b"x");
@@ -451,13 +536,9 @@ mod tests {
     #[test]
     fn a_thousand_inserts_log_in_once_and_a_connection_the_server_closed_is_replaced() {
         const SENDS: usize = 1000;
-        let far_end = MariaDbTransport::new("127.0.0.1:0", "orders", "xmip")
-            .with_password("secret")
-            .timing_out_after(secs(5));
+        let far_end = far("secret").timing_out_after(secs(5));
         let (listener, address) = far_end.bind().expect("binding");
-        let near = MariaDbTransport::new(address, "orders", "xmip")
-            .with_password("secret")
-            .timing_out_after(secs(5));
+        let near = near(&address, "xmip", "secret").timing_out_after(secs(5));
         let sending = near.clone();
         let sender = std::thread::spawn(move || {
             for n in 0..SENDS {
@@ -482,13 +563,9 @@ mod tests {
     #[test]
     fn a_thousand_receives_log_in_once_and_a_connection_the_server_closed_is_replaced() {
         const RECEIVES: usize = 1000;
-        let far_end = MariaDbTransport::new("127.0.0.1:0", "orders", "xmip")
-            .with_password("secret")
-            .timing_out_after(secs(5));
+        let far_end = far("secret").timing_out_after(secs(5));
         let (listener, address) = far_end.bind().expect("binding");
-        let near = MariaDbTransport::new(address, "orders", "xmip")
-            .with_password("secret")
-            .timing_out_after(secs(5));
+        let near = near(&address, "xmip", "secret").timing_out_after(secs(5));
         let receiving = near.clone();
         let receiver = std::thread::spawn(move || {
             for _ in 0..RECEIVES {
@@ -516,8 +593,7 @@ mod tests {
 
     #[test]
     fn a_query_the_far_end_errors_is_the_error_and_a_statement_is_its_count() {
-        let far_end =
-            MariaDbTransport::new("127.0.0.1:0", "orders", "xmip").timing_out_after(secs(2));
+        let far_end = far("");
         let (listener, address) = far_end.bind().expect("binding");
         let near = std::thread::spawn(move || {
             let near = MariaDbTransport::new(address, "orders", "xmip").timing_out_after(secs(2));
@@ -582,19 +658,36 @@ mod tests {
                 let _ = std::io::Read::read(&mut stream, &mut sink);
             }
         });
-        let near = MariaDbTransport::new(address, "orders", "xmip")
-            .with_password("secret")
-            .timing_out_after(secs(2));
+        let near = near(&address, "xmip", "secret");
         let error = near.connect().err().expect("caching_sha2_password");
         assert!(!error.retryable);
-        assert!(error.message.contains("caching_sha2_password"));
-        assert!(error.message.contains(NATIVE_PASSWORD));
+        let said = "asks for caching_sha2_password, and this client speaks stand_in";
+        assert!(error.message.contains(said), "{}", error.message);
         assert!(near.connect().is_err(), "not the protocol");
+    }
+
+    /// A password is said by its plugin's presenter alone: one given with
+    /// none to say it is refused before anything is sent, and a far end
+    /// handed nothing to check a login by refuses every login.
+    #[test]
+    fn a_password_no_plugin_says_and_a_far_end_checking_nothing_are_refused() {
+        let unsaid = MariaDbTransport::new("127.0.0.1:9", "orders", "xmip")
+            .with_password("secret")
+            .connect()
+            .err()
+            .expect("refused");
+        assert!(!unsaid.retryable);
+        assert!(unsaid.message.contains("presented in none"), "{unsaid}");
+        assert!(!unsaid.message.contains("secret"), "{unsaid}");
+        let unchecking = MariaDbTransport::new("127.0.0.1:0", "orders", "xmip");
+        let (listener, _) = unchecking.bind().expect("binding");
+        let refused = accept_one(&unchecking, &listener).err().expect("refused");
+        assert!(refused.message.contains("handed nothing"), "{refused}");
     }
 
     #[test]
     fn the_loopback_inserts_text_and_bytes_through_its_own_session() {
-        let pair = MariaDbTransport::loopback();
+        let pair = loopback();
         let arrived = pair.round(b"it's \\here").expect("round");
         assert_eq!(arrived.bytes, b"it's \\here");
         assert!(arrived.origin_uri.starts_with("mariadb://127.0.0.1:"));
@@ -607,11 +700,34 @@ mod tests {
 
     #[test]
     fn the_loopback_returns_the_edge_payloads_whole() {
-        let pair = MariaDbTransport::loopback();
+        let pair = loopback();
         for (name, payload) in edge_payloads() {
             assert!(pair.refuses(&payload).is_none(), "{name}");
             let arrived = pair.round(&payload).expect(name);
             assert_eq!(arrived.bytes, payload, "{name}");
         }
+    }
+
+    /// A client certificate is presented in the TLS a login is guarded by,
+    /// read as each login starts, and a secret holding none is refused
+    /// without its value said; in the clear there is no handshake to
+    /// present it in (ADR-0019, clause 3, amendment 2026-12-03).
+    #[test]
+    fn a_certificate_rides_the_tls_alone_and_one_that_reads_not_is_never_said() {
+        assert!(MariaDbTransport::FRAMES.contains(&transport::Frame::Certificate));
+        assert!(
+            MariaDb::guarded(ClientSettings::native())
+                .channel()
+                .is_protected()
+        );
+        assert!(!MariaDb::default().channel().is_protected());
+        let drawn = transport::secured::Kept::drawn();
+        let clear = MariaDb::default().presenting(drawn.as_bytes());
+        assert!(clear.expect("nothing to present it in").guard().is_none());
+        let guarded = MariaDb::guarded(ClientSettings::native());
+        let refused = guarded
+            .presenting(drawn.as_bytes())
+            .expect_err("no certificate");
+        assert!(!refused.message.contains(&drawn), "{refused}");
     }
 }

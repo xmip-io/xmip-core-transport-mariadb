@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository = "https://github.com/IlleNilsson/xmip-core-transport-mariadb"
-description = "MariaDB transport: one row of a query is one Stream, a send is one INSERT; the client/server protocol of xmip-core-library-mariadb with MariaDB's native password, over the estate's TLS where asked. A xmip-core-transport technology."
+description = "MariaDB transport: one row of a query is one Stream, a send is one INSERT; the client/server protocol of xmip-core-library-mariadb, its login a plugin's presenter and its far end's check an Admit handed in, over the estate's TLS where asked. A xmip-core-transport technology."
 publish.workspace = true
 
 [lib]
@@ -20,8 +20,9 @@ transport = { workspace = true }
 # The settings this technology declares (xcore::settings), read through
 # transport::Configured (ADR-0064, amendment 2026-09-26).
 xcore = { workspace = true }
-# The protocol, both halves, and the native password this crate logs in
-# with; the far end the tests and the System Tests serve.
+# The protocol, both halves: the client this crate logs in with, through
+# the capability's plugin seams (`transport/mariadb`), and the far end the
+# tests and the System Tests serve.
 mariadb = { workspace = true, optional = true }
 # SQL: the MariaDB dialect this server speaks — its literals, its binary
 # form, the INSERT a send writes — in the mode the session reads.
@@ -32,7 +33,7 @@ tls = { workspace = true, optional = true }
 [features]
 # The code and its declaration: the transport guide's "The declaration",
 # module/core/capability/transport/doc/adding-a-transport.md.
-default = ["declaration", "transport/tls", "dep:mariadb", "dep:sql", "dep:tls"]
+default = ["declaration", "transport/tls", "transport/mariadb", "dep:mariadb", "dep:sql", "dep:tls"]
 # The declaration alone.
 declaration = []
 
