@@ -3,7 +3,7 @@ name = "xmip-core-transport-mariadb"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-repository = "https://github.com/IlleNilsson/xmip-core-transport-mariadb"
+repository = "https://github.com/xmip-io/xmip-core-transport-mariadb"
 description = "MariaDB transport: one row of a query is one Stream, a send is one INSERT; the client/server protocol of xmip-core-library-mariadb, its login a plugin's presenter and its far end's check an Admit handed in, over the estate's TLS where asked. A xmip-core-transport technology."
 publish.workspace = true
 

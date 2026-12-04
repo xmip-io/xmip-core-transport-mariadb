@@ -2,7 +2,7 @@
 
 MariaDB transport: one row of a query is one Stream, a send is one
 INSERT. A technology of
-[xmip-core-transport](https://github.com/IlleNilsson/xmip-core-transport).
+[xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
 The transport is every SQL technology's, `transport::sql::SqlTransport`, over
 this crate's `MariaDb` wire (2026-11-13): its name and scheme, its settings,
@@ -10,10 +10,10 @@ the MariaDB dialect in the mode the session reads, the login, and the far end
 its loopback serves (`accept_one`, `taken`).
 
 The protocol is
-[xmip-core-library-mariadb](https://github.com/IlleNilsson/xmip-core-library-mariadb)'s,
+[xmip-core-library-mariadb](https://github.com/xmip-io/xmip-core-library-mariadb)'s,
 both halves: the client this crate queries and inserts with, and the far end
 its tests and the System Tests serve. A MySQL server is
-[xmip-core-transport-mysql](https://github.com/IlleNilsson/xmip-core-transport-mysql)'s,
+[xmip-core-transport-mysql](https://github.com/xmip-io/xmip-core-transport-mysql)'s,
 over the same protocol.
 
 A login is a plugin's, and a plugin is a mechanism, in its own module
@@ -43,7 +43,7 @@ it is passed over.
 
 ## Acknowledgement
 
-`accept` is every SQL technology's (`transport::sql::accept`): [xmip-core-transport](https://github.com/IlleNilsson/xmip-core-transport)'s README. On `MariaDB` it is a statement — `DELETE FROM inbox WHERE id = ?`, an `UPDATE` of a status column — with the row's name in place of `?` (the placeholder of a `MariaDB` prepared statement; this client sends the statement as text, `COM_QUERY`), written as `MariaDB`'s string literal; it runs on the connection kept for the server and database, which commits each statement itself (autocommit). A query that consumes as it reads is a `DELETE … RETURNING` on `MariaDB`.
+`accept` is every SQL technology's (`transport::sql::accept`): [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport)'s README. On `MariaDB` it is a statement — `DELETE FROM inbox WHERE id = ?`, an `UPDATE` of a status column — with the row's name in place of `?` (the placeholder of a `MariaDB` prepared statement; this client sends the statement as text, `COM_QUERY`), written as `MariaDB`'s string literal; it runs on the connection kept for the server and database, which commits each statement itself (autocommit). A query that consumes as it reads is a `DELETE … RETURNING` on `MariaDB`.
 
 The SQL it writes and its far end reads — backtick identifiers, string
 literals with the backslash escapes the server reads, the `X'…'` literal,
@@ -85,4 +85,4 @@ What a Location of this technology is configured with is two `const`s in its `de
 ## Verification
 
 The included workflow is manual-only and calls the versioned shared workflow at
-`IlleNilsson/.github@v1`.
+`xmip-io/.github@v1`.
