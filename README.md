@@ -1,86 +1,103 @@
 # xmip-core-transport-mariadb
 
-MariaDB transport: one row of a query is one Stream, a send is one
-INSERT. A technology of
+MariaDB transport: a table in a MariaDB database, where a producer inserts
+and an integrator polls. One row of a query is one Stream: the query's last
+column is what Xmip carries, its first names the row. A Receive Location runs
+its query and hands each row up; a Send Location inserts the Stream as one
+column of one row. A MySQL server is
+[xmip-core-transport-mysql](https://github.com/xmip-io/xmip-core-transport-mysql)'s,
+over the same protocol. A technology of
 [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
-The transport is every SQL technology's, `transport::sql::SqlTransport`, over
-this crate's `MariaDb` wire (2026-11-13): its name and scheme, its settings,
-the MariaDB dialect in the mode the session reads, the login, and the far end
-its loopback serves (`accept_one`, `taken`).
+The transport is every SQL (Structured Query Language) technology's,
+`transport::sql::SqlTransport`, over this crate's `MariaDb` wire: its name and scheme, its settings, the MariaDB
+dialect in the mode the session reads, the login, and the far end its
+loopback serves (`accept_one`, `taken`). The query, the `accept` statement,
+the payload column (ADR-0038), where a send target puts its row and the
+connections kept per server and database are the capability's, said once in
+[xmip-core-transport](https://github.com/xmip-io/xmip-core-transport)'s
+README.
 
 The protocol is
 [xmip-core-library-mariadb](https://github.com/xmip-io/xmip-core-library-mariadb)'s,
-both halves: the client this crate queries and inserts with, and the far end
-its tests and the System Tests serve. A MySQL server is
-[xmip-core-transport-mysql](https://github.com/xmip-io/xmip-core-transport-mysql)'s,
-over the same protocol.
+both halves: the client/server protocol on port 3306, `COM_QUERY` with rows
+as text, the client this crate queries and inserts with, and the far end its
+tests and the System Tests serve.
 
-A login is a plugin's, and a plugin is a mechanism, in its own module
-(ADR-0068, amendment 2026-12-04): this crate knows neither
-`mysql_native_password` nor `caching_sha2_password`. A Location's secret goes
-out in the plugin the server names, through the presenter the composition
-root hands in for it (`transport::sql::plugins`, `Configured::OWN`); a
-Location presenting nothing logs in with no secret, and a password presented
-in no plugin is refused in words. The far end checks a login by what it is
-handed (`MariaDb::admitting`, an `Admit`), and refuses every login where it
-is handed nothing.
-
-`tls = true` (boolean, default false) upgrades the connection to the estate's
-TLS (`xmip-core-library-tls`, ADR-0033) after the greeting and before the
-login, the server's certificate checked against the operating system's trust
-store for the address's host, or for `tls_name` where given. A server that
-offers no TLS is refused, never spoken to in the clear.
-
-A Location presents its own secret for its `user`, or the identity ADR-0019
-clause 3 (amendment 2026-12-03) hands it (`Configured::FRAMES`: a plugin, a
-certificate): a Party's password, in a plugin, for the user its identity's
-value names, and a Party's or Xmip's own client
-certificate, presented in that TLS where the server asks for one
-(`Wire::presenting`, `tls::ClientSettings::presenting`), its secret read as
-each login starts. In the clear there is no handshake to present it in, and
-it is passed over.
+The origin URI (Uniform Resource Identifier) is
+`mariadb://server/<database>?row=<name>`. A send target is
+`mariadb://host:3306/<database>/<table>/<column>`,
+`host:3306/<database>/<table>/<column>` or `<table>/<column>` on the
+configured server and database.
 
 ## Acknowledgement
 
-`accept` is every SQL technology's (`transport::sql::accept`): [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport)'s README. On `MariaDB` it is a statement — `DELETE FROM inbox WHERE id = ?`, an `UPDATE` of a status column — with the row's name in place of `?` (the placeholder of a `MariaDB` prepared statement; this client sends the statement as text, `COM_QUERY`), written as `MariaDB`'s string literal; it runs on the connection kept for the server and database, which commits each statement itself (autocommit). A query that consumes as it reads is a `DELETE … RETURNING` on `MariaDB`.
+A row is consumed by the `accept` statement after its cycle, as for every SQL
+technology (`transport::sql::accept`). On MariaDB:
 
-The SQL it writes and its far end reads — backtick identifiers, string
-literals with the backslash escapes the server reads, the `X'…'` literal,
-the one INSERT with its table and column always quoted identifiers so a
-target can name nothing but them, and a statement's verb — is `MariaDB`'s as
-`xmip-core-library-sql` writes it, the one SQL in the estate, in the mode
-the session reads (`mariadb::Client::dialect`): `sql::MARIADB`, a backslash
-escaped, or `sql::MARIADB_NO_BACKSLASH_ESCAPES` where the status flags of the
-server's greeting or its last OK carry `NO_BACKSLASH_ESCAPES` (`0x0200`). A
-quote is written `''` in both.
+- **The parameter** is `?`, a MariaDB prepared statement's placeholder:
+  `DELETE FROM inbox WHERE id = ?`, or an `UPDATE` of a status column. The
+  client sends the statement as text (`COM_QUERY`), the row's name in place
+  of `?`.
+- **The literal** is MariaDB's string literal, as `xmip-core-library-sql`
+  writes it in the mode the session reads (`mariadb::Client::dialect`):
+  `sql::MARIADB`, a backslash escaped, or `sql::MARIADB_NO_BACKSLASH_ESCAPES`
+  where the status flags of the server's greeting or its last OK carry
+  `NO_BACKSLASH_ESCAPES` (`0x0200`). A quote is written `''` in both. The
+  same dialect writes the INSERT: backtick identifiers, the table and column
+  always quoted, the `X'…'` literal for a binary column.
+- **The commit** is the server's: the connection kept for the server and
+  database commits each statement itself (autocommit).
 
-Where a send target puts its row — `<scheme>://host:port/<database>/<table>/<column>`,
-`host:port/<database>/<table>/<column>` or `<table>/<column>` — is
-`xmip-core-transport`'s `sql` module; this crate hands it its scheme,
-`mariadb`.
+A query that consumes as it reads is a `DELETE … RETURNING`. Over the text
+protocol a BLOB (binary large object) comes back as raw bytes, so a binary column's receive query
+spells it out: `SELECT id, CONCAT('0x', HEX(payload)) FROM inbox`.
 
-The payload column holds bytes unless the Location declares otherwise (ADR-0038:
-a payload is bytes). `column = "binary"`, the default, writes every Stream in
-the dialect's binary form (an `X'…'` literal) and reads a value back only from that form;
-`column = "text"` decodes the Stream strictly in its `encoding` — `utf-8`
-unless `utf-16le`, `utf-16be`, `utf-32le` or `utf-32be` is named — writes it as
-a string literal, and encodes a value read back to that form. A Stream or a
-value that is not its declared form is refused, never repaired. The two
-settings and the rule are `xmip-core-transport`'s `sql` module, shared by every
-SQL transport.
+## Security
 
-Over the text protocol a BLOB comes back as raw bytes, so a binary
-column's receive query spells it out: `SELECT id, CONCAT('0x', HEX(payload))
-FROM inbox`.
-
-A Send Location inserts on a connection logged in once per server and database and kept (`transport::Pool`); the login is the transport capability's `Login`. Until 2026-09-27 every insert logged in and quit.
-
-A Receive Location runs its query on a connection kept the same way: logged in on its first receive and reused by every receive after, replaced where the server closed it. Until 2026-09-28 every receive logged in and quit.
+- **The wire.** Clear, or Xmip's TLS (Transport Layer Security,
+  `xmip-core-library-tls`, ADR-0033)
+  where `tls = true`, on receive and on send alike, since a Receive Location
+  polls as a client. TLS starts after the greeting and before the login, the
+  server's certificate checked against the operating system's trust store for
+  the address's host or `tls_name`. A server that offers no TLS is then
+  refused, never spoken to in the clear.
+- **What it presents.** A password in a login plugin, and a client
+  certificate (`Configured::FRAMES`). The password is the Location's own
+  `secret` for its `user`, in the plugin the server names, MariaDB's
+  `mysql_native_password` first (`Configured::OWN`), or a Party's identity
+  for the user its value names (ADR-0019 clause 3). Each plugin's answers are
+  its own module's,
+  [xmip-core-authenticate-mysql-native-password](https://github.com/xmip-io/xmip-core-authenticate-mysql-native-password)
+  and
+  [xmip-core-authenticate-caching-sha2-password](https://github.com/xmip-io/xmip-core-authenticate-caching-sha2-password),
+  which the root's `transport-mariadb` links and hands in through
+  `transport::sql::plugins`; this crate computes none (ADR-0068). A
+  certificate, a Party's or Xmip's own, is read as each login starts and
+  presented in the TLS where the server asks for one, by the `mutual-tls`
+  module's presenter, which the root's `transport-mariadb` links too
+  (ADR-0019, amendment 2026-12-05); in the clear it is passed over. A Location presenting nothing logs in with no secret, and a
+  password presented in no plugin is refused in words.
+- **The far end** checks a login by the `Admit` it is handed
+  (`MariaDb::admitting`), and refuses every login where it is handed none.
+- **Not spoken yet.** MariaDB's other login plugins, `ed25519` and `gssapi`
+  among them: an account that uses one refuses the login (open problem 278).
 
 ## The declaration
 
-What a Location of this technology is configured with is two `const`s in its `declaration` module, `src/declaration.rs`, beside the code, which its wire hands `transport::sql`'s `Configured` (ADR-0064, amendment 2026-11-26): `declaration::SETTINGS`, `database`, `user`, `query`, `accept`, `column`, `encoding`, `timeout`, `tls` and `tls_name`, each but `tls` what every SQL Location declares (`transport::sql`), and `SCHEMES`, `mariadb`. Built with its `declaration` feature alone (`--no-default-features --features declaration`), the crate is those and nothing more: its code and every crate the code is built on — the protocol, the dialect, and TLS, the capability's with it — are behind the default feature. So the library the surfaces load carries it without the code, through the gathering crate xmip-core-declaration (open problem 48), and the language server and the desktop suggest and check a `MariaDB` Location's settings though no node in their process loaded the technology. `test/Declaration.Test.ps1` in the estate holds that the declaration builds nothing the transport capability does not.
+`src/declaration.rs` declares the settings and the scheme `mariadb`, which the `MariaDb` wire hands `transport::sql`'s `Configured`; the crate builds with its `declaration` feature alone, as the capability's guide says: [The declaration](https://github.com/xmip-io/xmip-core-transport/blob/main/doc/adding-a-transport.md#the-declaration). All but `tls` and `tls_name` are what every SQL Location declares (`transport::sql`); `tls_name` is the capability's, and `transport::sql::client_tls` reads both.
+
+| setting | side | default | what it sets |
+| --- | --- | --- | --- |
+| `database` | both | required | the database logged in to; a target's where it names none |
+| `user` | both | required | the user logged in as |
+| `query` | receive | `SELECT id, payload FROM inbox ORDER BY id` | what a receive runs: first column the name, last the Stream |
+| `accept` | receive | optional | the statement that consumes an accepted row |
+| `column` | both | `binary` | whether the payload column holds bytes or text |
+| `encoding` | both | `utf-8` | a text column's Unicode form |
+| `timeout` | both | optional | the wait on a server stopping mid-answer; unbounded when unset |
+| `tls` | both | `false` | TLS before the login |
+| `tls_name` | both | optional | the name the server's certificate is checked for |
 
 ## Verification
 
