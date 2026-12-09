@@ -653,8 +653,16 @@ mod tests {
                 let (mut stream, _) = listener.accept().expect("accept");
                 std::io::Write::write_all(&mut stream, first).expect("write");
                 let mut sink = [0u8; 1024];
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "a client the nonsense greeting refused hangs up before it answers"
+                )]
                 let _ = std::io::Read::read(&mut stream, &mut sink);
                 std::io::Write::write_all(&mut stream, second).expect("write");
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the client may hang up on the answer; the drain only waits for it"
+                )]
                 let _ = std::io::Read::read(&mut stream, &mut sink);
             }
         });
