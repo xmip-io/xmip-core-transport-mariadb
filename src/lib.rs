@@ -323,22 +323,21 @@ mod tests {
 
     #[test]
     fn mariadb_declares_its_settings_and_reads_through_them() {
-        use xcore::settings::Given;
-        assert_eq!(MariaDbTransport::SETTINGS.problems(), Vec::<String>::new());
-        let text = |name: &str, value: &str| (name.to_string(), Given::Text(value.to_string()));
-        let given = [text("database", "orders"), text("user", "xmip")];
-        let built = MariaDbTransport::open("db:3306", Applies::Receive, &given).expect("built");
+        use xcore::settings::{Given, given};
+        MariaDbTransport::SETTINGS.assert_sound();
+        let receiving = [given("database", "orders"), given("user", "xmip")];
+        let built = MariaDbTransport::open("db:3306", Applies::Receive, &receiving).expect("built");
         assert_eq!((built.server(), built.database()), ("db:3306", "orders"));
         assert!(
             built.wire().guard().is_none(),
             "the clear unless tls = true"
         );
         let texts = [
-            text("database", "orders"),
-            text("user", "xmip"),
-            text("column", "text"),
+            given("database", "orders"),
+            given("user", "xmip"),
+            given("column", "text"),
             ("tls".to_string(), Given::Boolean(true)),
-            text("tls_name", "db.example"),
+            given("tls_name", "db.example"),
         ];
         let built = MariaDbTransport::open("db:3306", Applies::Send, &texts).expect("text");
         assert_eq!(
