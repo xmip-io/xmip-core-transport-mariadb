@@ -329,10 +329,7 @@ mod tests {
         let given = [text("database", "orders"), text("user", "xmip")];
         let built = MariaDbTransport::open("db:3306", Applies::Receive, &given).expect("built");
         assert_eq!((built.server(), built.database()), ("db:3306", "orders"));
-        assert!(
-            built.wire().guard().is_none(),
-            "the clear unless tls = true"
-        );
+        assert_matches!(built.wire().guard(), None, "the clear unless tls = true");
         let texts = [
             text("database", "orders"),
             text("user", "xmip"),
@@ -354,14 +351,17 @@ mod tests {
     fn verdicts(arrived: Vec<Arrived>) -> Result<Vec<Taken>> {
         let mut taken = Vec::new();
         for (index, one) in arrived.into_iter().enumerate() {
-            assert!(one.defers());
+            if !one.defers() {
+                return Err(protocol_error("a row that does not defer its verdict"));
+            }
             if index > 0 {
                 taken.push(one.taken()?);
                 continue;
             }
             let (origin, mut body, acknowledgement) = one.into_parts();
             let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut body, &mut bytes).expect("reading");
+            std::io::Read::read_to_end(&mut body, &mut bytes)
+                .map_err(|error| transport::error::classify("reading a row", &error))?;
             acknowledgement.acknowledge(transport::Verdict::Failed)?;
             taken.push(Taken::new(origin, bytes));
         }
@@ -455,8 +455,9 @@ mod tests {
             event,
             Event::Selected("SELECT id, kind, payload FROM inbox ORDER BY id".into())
         );
-        assert!(
-            session.next_event().expect("ended").is_none(),
+        assert_matches!(
+            session.next_event().expect("ended"),
+            None,
             "a verdict, refused or accepted, says nothing to the database"
         );
         let mut session = accept_one(&far_end, &listener)
@@ -710,7 +711,7 @@ mod tests {
     fn the_loopback_returns_the_edge_payloads_whole() {
         let pair = loopback();
         for (name, payload) in edge_payloads() {
-            assert!(pair.refuses(&payload).is_none(), "{name}");
+            assert_matches!(pair.refuses(&payload), None, "{name}");
             let arrived = pair.round(&payload).expect(name);
             assert_eq!(arrived.bytes, payload, "{name}");
         }
@@ -722,16 +723,16 @@ mod tests {
     /// present it in (ADR-0019, clause 3, amendment 2026-12-03).
     #[test]
     fn a_certificate_rides_the_tls_alone_and_one_that_reads_not_is_never_said() {
-        assert!(MariaDbTransport::FRAMES.contains(&transport::Frame::Certificate));
+        assert!(MariaDbTransport::FRAMES.contains(&Frame::Certificate));
         assert!(
             MariaDb::guarded(ClientSettings::native())
                 .channel()
                 .is_protected()
         );
         assert!(!MariaDb::default().channel().is_protected());
-        let drawn = transport::secured::Kept::drawn();
+        let drawn = Kept::drawn();
         let clear = MariaDb::default().presenting(drawn.as_bytes());
-        assert!(clear.expect("nothing to present it in").guard().is_none());
+        assert_matches!(clear.expect("nothing to present it in").guard(), None);
         let guarded = MariaDb::guarded(ClientSettings::native());
         let refused = guarded
             .presenting(drawn.as_bytes())

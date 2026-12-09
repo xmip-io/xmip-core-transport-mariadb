@@ -12,6 +12,7 @@
 //! Each the millisecond beyond the round's wakes, round by round beside a
 //! plain wake, the fastest of five (`xcore::latency::Rounds`).
 
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,24 +37,26 @@ fn secs(n: u64) -> Duration {
 /// The far end and the near end that logs in to it, both as `xmip`: its
 /// secret presented by the stand-in's plugin, and checked by the stand-in
 /// far end.
-fn ends() -> (MariaDbTransport, std::net::TcpListener, MariaDbTransport) {
+///
+/// # Errors
+/// Where the far end could not bind, or the near end could not present.
+fn ends() -> transport::error::Result<(MariaDbTransport, TcpListener, MariaDbTransport)> {
     let far_end = MariaDbTransport::new("127.0.0.1:0", "orders", "xmip")
         .with_wire(MariaDb::default().admitting(StandInAdmit::of("xmip", "secret")))
         .timing_out_after(secs(5));
-    let (listener, address) = far_end.bind().expect("binding");
+    let (listener, address) = far_end.bind()?;
     let kept = Arc::new(Kept::default());
     kept.set("own.mariadb", SecretKind::Password, "secret");
     let near = MariaDbTransport::new(address, "orders", "xmip")
         .timing_out_after(secs(5))
-        .presenting(kept.presenting_in("own.mariadb", Frame::Plugin))
-        .expect("presented");
-    (far_end, listener, near)
+        .presenting(kept.presenting_in("own.mariadb", Frame::Plugin))?;
+    Ok((far_end, listener, near))
 }
 
 #[test]
 fn a_thousand_inserts_take_a_millisecond_each_at_most() {
     const SENDS: usize = 1000;
-    let (far_end, listener, near) = ends();
+    let (far_end, listener, near) = ends().expect("the two ends");
     let sender = std::thread::spawn(move || {
         let mut rounds = Rounds::crossing(WAKES);
         for n in 0..SENDS {
@@ -74,7 +77,7 @@ fn a_thousand_inserts_take_a_millisecond_each_at_most() {
 #[test]
 fn a_thousand_receives_take_a_millisecond_a_query_at_most() {
     const RECEIVES: usize = 1000;
-    let (far_end, listener, near) = ends();
+    let (far_end, listener, near) = ends().expect("the two ends");
     let receiver = std::thread::spawn(move || {
         let mut rounds = Rounds::crossing(WAKES);
         for _ in 0..RECEIVES {
