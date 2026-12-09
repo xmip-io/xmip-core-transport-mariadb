@@ -20,6 +20,7 @@ use mariadb::Event;
 use transport::Configured;
 use transport::Frame;
 use transport::Transport;
+use transport::loopback;
 use transport::secured::Kept;
 use transport::sql::plugins::StandInAdmit;
 use xcore::SecretKind;
@@ -41,15 +42,16 @@ fn secs(n: u64) -> Duration {
 /// # Errors
 /// Where the far end could not bind, or the near end could not present.
 fn ends() -> transport::error::Result<(MariaDbTransport, TcpListener, MariaDbTransport)> {
-    let far_end = MariaDbTransport::new("127.0.0.1:0", "orders", "xmip")
-        .with_wire(MariaDb::default().admitting(StandInAdmit::of("xmip", "secret")))
-        .timing_out_after(secs(5));
-    let (listener, address) = far_end.bind()?;
+    // The stand-in's check rides on both ends' wire; only the far end asks it.
+    let end = |server: &str| {
+        MariaDbTransport::new(server, "orders", "xmip")
+            .with_wire(MariaDb::default().admitting(StandInAdmit::of("xmip", "secret")))
+            .timing_out_after(secs(5))
+    };
+    let (far_end, listener, near) = loopback::ends(end, MariaDbTransport::bind)?;
     let kept = Arc::new(Kept::default());
     kept.set("own.mariadb", SecretKind::Password, "secret");
-    let near = MariaDbTransport::new(address, "orders", "xmip")
-        .timing_out_after(secs(5))
-        .presenting(kept.presenting_in("own.mariadb", Frame::Plugin))?;
+    let near = near.presenting(kept.presenting_in("own.mariadb", Frame::Plugin))?;
     Ok((far_end, listener, near))
 }
 

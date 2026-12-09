@@ -282,12 +282,13 @@ mod tests {
     use mariadb::wire::frame;
     use mariadb::{Answer, Event};
     use std::assert_matches;
+    use transport::arrived::first_failed;
     use transport::error::TransportError;
     use transport::payload::edge_payloads;
     use transport::secured::Kept;
     use transport::sql::plugins::StandInAdmit;
     use transport::sql::{Column, DEFAULT_QUERY};
-    use transport::{Arrived, Configured, Directions, Frame, Loopback, Transport};
+    use transport::{Configured, Directions, Frame, Loopback, Transport};
     use xcore::SecretKind;
     use xcore::settings::Applies;
 
@@ -345,27 +346,6 @@ mod tests {
         );
         let guard = built.wire().guard().expect("guarded");
         assert_eq!(guard.name(), Some("db.example"));
-    }
-
-    /// The first of `arrived` read and refused, the rest taken.
-    fn verdicts(arrived: Vec<Arrived>) -> Result<Vec<Taken>> {
-        let mut taken = Vec::new();
-        for (index, one) in arrived.into_iter().enumerate() {
-            if !one.defers() {
-                return Err(protocol_error("a row that does not defer its verdict"));
-            }
-            if index > 0 {
-                taken.push(one.taken()?);
-                continue;
-            }
-            let (origin, mut body, acknowledgement) = one.into_parts();
-            let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut body, &mut bytes)
-                .map_err(|error| transport::error::classify("reading a row", &error))?;
-            acknowledgement.acknowledge(transport::Verdict::Failed)?;
-            taken.push(Taken::new(origin, bytes));
-        }
-        Ok(taken)
     }
 
     #[test]
@@ -431,13 +411,13 @@ mod tests {
                 near(&address, "xmip", "secret")
                     .with_query("SELECT id, kind, payload FROM inbox ORDER BY id")
             };
-            let bytes = querying().receive().and_then(verdicts);
+            let bytes = querying().receive().and_then(first_failed);
             (
                 bytes,
                 querying()
                     .holding(Column::Text(Form::Utf8))
                     .receive()
-                    .and_then(verdicts),
+                    .and_then(first_failed),
             )
         });
         let rows: [&[Option<&str>]; 3] = [
