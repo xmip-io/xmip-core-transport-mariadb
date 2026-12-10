@@ -10,12 +10,16 @@ over the same protocol. A technology of
 [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport).
 
 The transport is every SQL (Structured Query Language) technology's,
-`transport::sql::SqlTransport`, over this crate's `MariaDb` wire: its name and scheme, its settings, the MariaDB
+`transport::sql::SqlTransport`, over the MySQL family's wire,
+`transport::sql::family::Plugged`, of which this crate's `MariaDb` is a
+member. What is MariaDB's own is `MariaDb`'s: its name and scheme, its
+settings, and the plugin its own secret goes out in first. The MariaDB
 dialect in the mode the session reads, the login, and the far end its
-loopback serves (`accept_one`, `taken`). The query, the `accept` statement,
-the payload column (ADR-0038), where a send target puts its row and the
-connections kept per server and database are the capability's, said once in
-[xmip-core-transport](https://github.com/xmip-io/xmip-core-transport)'s
+loopback serves (`transport::sql::family::accept_one` and `taken`) are the
+family's, written once for MariaDB and MySQL. The query, the `accept`
+statement, the payload column (ADR-0038), where a send target puts its row
+and the connections kept per server and database are the capability's, said
+once in [xmip-core-transport](https://github.com/xmip-io/xmip-core-transport)'s
 README.
 
 The protocol is
@@ -79,13 +83,13 @@ spells it out: `SELECT id, CONCAT('0x', HEX(payload)) FROM inbox`.
   (ADR-0019, amendment 2026-12-05); in the clear it is passed over. A Location presenting nothing logs in with no secret, and a
   password presented in no plugin is refused in words.
 - **The far end** checks a login by the `Admit` it is handed
-  (`MariaDb::admitting`), and refuses every login where it is handed none.
+  (`Plugged::admitting`), and refuses every login where it is handed none.
 - **Not spoken yet.** MariaDB's other login plugins, `ed25519` and `gssapi`
   among them: an account that uses one refuses the login (open problem 278).
 
 ## The declaration
 
-`src/declaration.rs` declares the settings and the scheme `mariadb`, which the `MariaDb` wire hands `transport::sql`'s `Configured`; the crate builds with its `declaration` feature alone, as the capability's guide says: [The declaration](https://github.com/xmip-io/xmip-core-transport/blob/main/doc/adding-a-transport.md#the-declaration). All but `tls` and `tls_name` are what every SQL Location declares (`transport::sql`); `tls_name` is the capability's, and `transport::sql::client_tls` reads both.
+`src/declaration.rs` declares the settings and the scheme `mariadb`, which `MariaDb` hands the family's wire and the wire `transport::sql`'s `Configured`; the crate builds with its `declaration` feature alone, as the capability's guide says: [The declaration](https://github.com/xmip-io/xmip-core-transport/blob/main/doc/adding-a-transport.md#the-declaration). All but `tls` and `tls_name` are what every SQL Location declares (`transport::sql`); `tls_name` is the capability's, and `transport::sql::client_tls` reads both.
 
 | setting | side | default | what it sets |
 | --- | --- | --- | --- |
