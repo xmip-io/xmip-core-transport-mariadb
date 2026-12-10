@@ -13,19 +13,14 @@
 //! plain wake, the fastest of five (`xcore::latency::Rounds`).
 
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::time::Duration;
 
 use mariadb::Event;
 use transport::Configured;
-use transport::Frame;
 use transport::Transport;
-use transport::loopback;
-use transport::secured::Kept;
-use transport::sql::plugins::StandInAdmit;
-use xcore::SecretKind;
+use transport::sql::family::{accept_one, taken};
 use xcore::latency::Rounds;
-use xmip_core_transport_mariadb::{MariaDb, MariaDbTransport, accept_one, taken};
+use xmip_core_transport_mariadb::MariaDbTransport;
 
 /// What an insert or a query wakes where a plain wake wakes one: the far
 /// end at the statement, and this end at its answer.
@@ -40,18 +35,12 @@ fn secs(n: u64) -> Duration {
 /// far end.
 ///
 /// # Errors
-/// Where the far end could not bind, or the near end could not present.
+/// Where the far end could not bind.
 fn ends() -> transport::error::Result<(MariaDbTransport, TcpListener, MariaDbTransport)> {
-    // The stand-in's check rides on both ends' wire; only the far end asks it.
-    let end = |server: &str| {
-        MariaDbTransport::new(server, "orders", "xmip")
-            .with_wire(MariaDb::default().admitting(StandInAdmit::of("xmip", "secret")))
-            .timing_out_after(secs(5))
-    };
-    let (far_end, listener, near) = loopback::ends(end, MariaDbTransport::bind)?;
-    let kept = Arc::new(Kept::default());
-    kept.set("own.mariadb", SecretKind::Password, "secret");
-    let near = near.presenting(kept.presenting_in("own.mariadb", Frame::Plugin))?;
+    let far_end = MariaDbTransport::stand_in_far("secret").timing_out_after(secs(5));
+    let (listener, address) = far_end.bind()?;
+    let near =
+        MariaDbTransport::stand_in_near(&address, "xmip", "secret").timing_out_after(secs(5));
     Ok((far_end, listener, near))
 }
 

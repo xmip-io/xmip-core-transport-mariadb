@@ -12,28 +12,19 @@ path = "src/lib.rs"
 
 [dependencies]
 # A Technology depends on its parent Capability, never the reverse
-# (repository-model.md); with its TLS under the default feature, for the
-# one reading of `tls` and `tls_name` (`transport::sql::client_tls`). Its
-# declaration takes what every SQL Location declares (`transport::sql`),
-# which needs no TLS.
+# (repository-model.md); under the default feature with the MySQL family's
+# wire (`transport/mariadb`, `transport::sql::family`), which speaks the
+# protocol, the dialect and the TLS for this crate. Its declaration takes
+# what every SQL Location declares (`transport::sql`), which needs no wire.
 transport = { workspace = true }
 # The settings this technology declares (xcore::settings), read through
 # transport::Configured (ADR-0064, amendment 2026-09-26).
 xcore = { workspace = true }
-# The protocol, both halves: the client this crate logs in with, through
-# the capability's plugin seams (`transport/mariadb`), and the far end the
-# tests and the System Tests serve.
-mariadb = { workspace = true, optional = true }
-# SQL: the MariaDB dialect this server speaks — its literals, its binary
-# form, the INSERT a send writes — in the mode the session reads.
-sql = { workspace = true, optional = true }
-# What a login checks the server by under TLS (`tls::ClientSettings`).
-tls = { workspace = true, optional = true }
 
 [features]
 # The code and its declaration: the transport guide's "The declaration",
 # module/core/capability/transport/doc/adding-a-transport.md.
-default = ["declaration", "transport/tls", "transport/mariadb", "dep:mariadb", "dep:sql", "dep:tls"]
+default = ["declaration", "transport/mariadb"]
 # The declaration alone.
 declaration = []
 
@@ -46,11 +37,16 @@ path = "tests/measured/main.rs"
 test = false
 
 [dev-dependencies]
-# The loopback payloads the tests drive, from the capability's test
-# support and never a production build (ADR-0044).
+# The loopback payloads the tests drive, and the family's stand-in ends a
+# login is presented and checked by, from the capability's test support and
+# never a production build (ADR-0044).
 transport = { workspace = true, features = ["test-support"] }
 # The Unicode form a text column's test declares.
 codec = { workspace = true }
+# The protocol's far end as the tests drive it: the session's events and
+# answers, and the greeting a server speaking another plugin or nonsense
+# writes.
+mariadb = { workspace = true }
 
 [lints]
 workspace = true
