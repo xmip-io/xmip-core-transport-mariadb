@@ -287,11 +287,9 @@ mod tests {
             [0xff, 0xfe],
             "a binary column, so the hex literal"
         );
-        let error = accept_one(&far_end, &listener)
-            .err()
-            .expect("wrong password");
+        let error = accept_one(&far_end, &listener).expect_err("wrong password");
         assert!(error.message.contains("Access denied for user 'xmip'"));
-        let error = accept_one(&far_end, &listener).err().expect("wrong user");
+        let error = accept_one(&far_end, &listener).expect_err("wrong user");
         assert!(error.message.contains("'nobody'"));
         assert!(error.message.contains("using password: NO"));
         let (bad_target, refused, nobody) = sender.join().expect("thread").expect("sending");
@@ -441,7 +439,7 @@ mod tests {
             }
         });
         let near = MariaDbTransport::stand_in_near(&address, "xmip", "secret");
-        let error = near.connect().err().expect("caching_sha2_password");
+        let error = near.connect().expect_err("caching_sha2_password");
         assert!(!error.retryable);
         let said = "asks for caching_sha2_password, and this client speaks stand_in";
         assert!(error.message.contains(said), "{}", error.message);
